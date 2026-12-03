@@ -189,11 +189,37 @@ jobs:
               return chart_date.isoformat(), songs
           
           
+          def split_artists(artist):
+              return [name.strip() for name in re.split(
+                  r',\s*|\s+(?:&|and|with|featuring|feat\.?)\s+', artist, flags=re.I)
+                  if name.strip()]
+          
+          
+          def catalog_title(title):
+              """Separate artist credits and source annotations, preserving musical versions."""
+              featured = []
+          
+              def annotation(match):
+                  text = match.group(1) or match.group(2)
+                  credit = re.fullmatch(r'(?:feat(?:uring)?\.?|with)\s+(.+)', text, flags=re.I)
+                  if credit:
+                      featured.append(credit.group(1))
+                      return ' '
+                  # Source/album context is not a different performance. Keep unknown
+                  # annotations and any performance/version qualifier for exact matching.
+                  version = r'\b(?:live|acoustic|instrumental|karaoke|remix|sped|slowed|demo|cover|remaster(?:ed)?)\b|re[ -]?record'
+                  if re.match(r'from\s+\S', text, flags=re.I) and not re.search(version, text, flags=re.I):
+                      return ' '
+                  return match.group(0)
+          
+              base = re.sub(r'\(([^()\[\]]+)\)|\[([^()\[\]]+)\]', annotation, title)
+              return base.strip(), ' '.join(featured)
+          
+          
           def select_song(api, song):
               # Catalog songs with albums are preferred over user-uploaded videos.
-              primary = re.split(r'\s+(?:&|and|with|featuring|feat\.?)\s+', song['artist'],
-                                 maxsplit=1, flags=re.I)[0]
-              credits = re.split(r'\s+(?:&|and|with|featuring|feat\.?)\s+', song['artist'], flags=re.I)
+              credits = split_artists(song['artist'])
+              primary = credits[0]
               candidates = {}
               observed = {}
               for query in (f"{song['title']} {song['artist']}", f"{song['title']} {primary}"):
@@ -202,10 +228,8 @@ jobs:
                           observed[r['videoId']] = {k: r.get(k) for k in ['videoId', 'title', 'artists', 'album']}
                       artists = ''.join(normalize(a['name']) for a in r.get('artists', []))
                       title = r.get('title', '')
-                      featuring = re.search(r'\s*[\(\[]\s*(?:feat(?:uring)?\.?|with)\s+([^\)\]]+)[\)\]]\s*$',
-                                            title, flags=re.I)
-                      title_base = title[:featuring.start()] if featuring else title
-                      credited_artists = artists + (normalize(featuring.group(1)) if featuring else '')
+                      title_base, featured = catalog_title(title)
+                      credited_artists = artists + normalize(featured)
                       if (r.get('videoId') and r.get('album')
                               and normalize(title_base) == normalize(song['title'])
                               and normalize(primary) in artists
